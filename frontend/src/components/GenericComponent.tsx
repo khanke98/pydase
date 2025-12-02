@@ -9,6 +9,7 @@ import { ListComponent } from "./ListComponent";
 import { DataServiceComponent, DataServiceJSON } from "./DataServiceComponent";
 import { DeviceConnectionComponent } from "./DeviceConnection";
 import { ImageComponent } from "./ImageComponent";
+import { MultiLinePlot } from "./MultiLinePlotComponent";
 import { LevelName } from "./NotificationsComponent";
 import { getIdFromFullAccessPath } from "../utils/stringUtils";
 import { WebSettingsContext } from "../WebSettings";
@@ -230,6 +231,45 @@ export const GenericComponent = React.memo(
           addNotification={addNotification}
           value={attribute.value["value"]["value"] as string}
           format={attribute.value["format"]["value"] as string}
+        />
+      );
+    } else if (attribute.type === "MultiLinePlot") {
+      // Recursively deserialize the traces list of dicts
+      const deserializeValue = (obj: any): any => {
+        if (obj && typeof obj === 'object' && 'type' in obj && 'value' in obj) {
+          const value = obj.value;
+          if (obj.type === 'list' && Array.isArray(value)) {
+            return value.map(deserializeValue);
+          } else if (obj.type === 'dict' && typeof value === 'object') {
+            const result: any = {};
+            for (const key in value) {
+              result[key] = deserializeValue(value[key]);
+            }
+            return result;
+          } else {
+            return value;
+          }
+        }
+        return obj;
+      };
+
+      const deserializedTraces = deserializeValue(attribute.value["traces"]);
+      
+      console.log('GenericComponent - MultiLinePlot detected:', {
+        serializedTraces: attribute.value["traces"],
+        deserializedTraces: deserializedTraces,
+        title: attribute.value["title"]["value"]
+      });
+      
+      return (
+        <MultiLinePlot
+          traces={deserializedTraces}
+          title={attribute.value["title"]["value"] as string}
+          xaxis_title={attribute.value["xaxis_title"]["value"] as string}
+          yaxis_title={attribute.value["yaxis_title"]["value"] as string}
+          displayName={displayName}
+          docString={attribute.doc}
+          id={id}
         />
       );
     } else {
