@@ -246,6 +246,8 @@ export const GenericComponent = React.memo(
               result[key] = deserializeValue(value[key]);
             }
             return result;
+          } else if (obj.type === 'tuple' && Array.isArray(value)) {
+            return value.map(deserializeValue);
           } else {
             return value;
           }
@@ -254,11 +256,17 @@ export const GenericComponent = React.memo(
       };
 
       const deserializedTraces = deserializeValue(attribute.value["traces"]);
+      const deserializedXlim = deserializeValue(attribute.value["xlim"]) as [number | null, number | null];
+      const deserializedYlim = deserializeValue(attribute.value["ylim"]) as [number | null, number | null];
+      const deserializedCursors = deserializeValue(attribute.value["cursors"]);
       
       console.log('GenericComponent - MultiLinePlot detected:', {
         serializedTraces: attribute.value["traces"],
         deserializedTraces: deserializedTraces,
-        title: attribute.value["title"]["value"]
+        title: attribute.value["title"]["value"],
+        xlim: deserializedXlim,
+        ylim: deserializedYlim,
+        cursors: deserializedCursors,
       });
       
       return (
@@ -267,6 +275,9 @@ export const GenericComponent = React.memo(
           title={attribute.value["title"]["value"] as string}
           xaxis_title={attribute.value["xaxis_title"]["value"] as string}
           yaxis_title={attribute.value["yaxis_title"]["value"] as string}
+          xlim={deserializedXlim}
+          ylim={deserializedYlim}
+          cursors={deserializedCursors}
           displayName={displayName}
           docString={attribute.doc}
           id={id}

@@ -8,6 +8,7 @@ import useRenderCount from '../hooks/useRenderCount';
 import {
   convertTracesToEChartsOption,
   type TraceData,
+  type CursorData,
 } from '../utils/echartsUtils';
 
 interface MultiLinePlotProps {
@@ -15,6 +16,9 @@ interface MultiLinePlotProps {
   title?: string;
   xaxis_title?: string;
   yaxis_title?: string;
+  xlim?: [number | null, number | null];
+  ylim?: [number | null, number | null];
+  cursors?: CursorData[];
   displayName?: string;
   docString?: string | null;
   id?: string;
@@ -26,6 +30,9 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
     title,
     xaxis_title,
     yaxis_title,
+    xlim,
+    ylim,
+    cursors,
     displayName = 'Multi-Line Plot',
     docString = null,
     id = 'multilineplot',
@@ -42,6 +49,9 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
     traces,
     tracesLength: traces?.length,
     firstTrace: traces && traces.length > 0 ? traces[0] : 'no trace',
+    xlim,
+    ylim,
+    cursors,
   });
 
   // Initialize or update chart
@@ -70,7 +80,10 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
           plotData,
           title,
           xaxis_title,
-          yaxis_title
+          yaxis_title,
+          xlim,
+          ylim,
+          cursors
         );
         chartInstanceRef.current.setOption(option);
         prevTracesRef.current = plotData;
@@ -82,7 +95,10 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
           plotData,
           title,
           xaxis_title,
-          yaxis_title
+          yaxis_title,
+          xlim,
+          ylim,
+          cursors
         );
         chartInstanceRef.current.setOption(option, { notMerge: true });
         prevTracesRef.current = plotData;
@@ -132,7 +148,7 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
       console.error('ECharts error:', err);
       setError(`Chart error: ${err.message}`);
     }
-  }, [traces, title, xaxis_title, yaxis_title, open]);
+  }, [traces, title, xaxis_title, yaxis_title, xlim, ylim, cursors, open]);
 
   // Handle resize
   useEffect(() => {

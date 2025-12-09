@@ -1,34 +1,126 @@
 import type { EChartsOption } from 'echarts';
 
 export interface TraceData {
-  x: number[];
-  y: number[];
+  x?: number[];
+  y?: number[];
   name: string;
   mode?: string;
   type?: string;
   marker?: { color?: string };
 }
 
+export interface AxisLimits {
+  min: number | null;
+  max: number | null;
+}
+
+export interface CursorData {
+  name: string;
+  type: 'vertical' | 'horizontal';
+  position: number;
+  color?: string;
+  line_width?: number;
+  line_style?: string;
+}
+
+function convertLineStyleToECharts(style: string): 'solid' | 'dashed' | 'dotted' {
+  if (style === 'dashed' || style === 'dotted') {
+    return style;
+  }
+  return 'solid';
+}
+
 export function convertTracesToEChartsOption(
   traces: TraceData[],
   title?: string,
   xAxisTitle?: string,
-  yAxisTitle?: string
+  yAxisTitle?: string,
+  xlim?: [number | null, number | null],
+  ylim?: [number | null, number | null],
+  cursors?: CursorData[]
 ): EChartsOption {
-  const series = traces.map((trace) => ({
-    name: trace.name,
-    type: 'line' as const,
-    data: trace.x.map((xVal, idx) => [xVal, trace.y[idx]]),
-    lineStyle: {
-      color: trace.marker?.color,
-    },
-    itemStyle: {
-      color: trace.marker?.color,
-    },
-    smooth: false,
-    symbol: trace.mode?.includes('markers') ? 'circle' : 'none',
-    symbolSize: 6,
-  }));
+  const series: any[] = traces.map((trace) => {
+    if (trace.type === 'histogram') {
+      // Histogram with pre-computed bin centers (x) and counts (y)
+      return {
+        name: trace.name,
+        type: 'bar' as const,
+        data: (trace.x || []).map((xVal, idx) => [xVal, (trace.y || [])[idx]]),
+        itemStyle: {
+          color: trace.marker?.color || '#91cc75',
+        },
+        barWidth: '95%',
+      };
+    } else {
+      // Regular line trace
+      return {
+        name: trace.name,
+        type: 'line' as const,
+        data: (trace.x || []).map((xVal, idx) => [xVal, (trace.y || [])[idx]]),
+        lineStyle: {
+          color: trace.marker?.color,
+        },
+        itemStyle: {
+          color: trace.marker?.color,
+        },
+        smooth: false,
+        symbol: trace.mode?.includes('markers') ? 'circle' : 'none',
+        symbolSize: 6,
+      };
+    }
+  });
+
+  // Determine x-axis min/max
+  const xAxisMin = xlim?.[0] !== null && xlim?.[0] !== undefined ? xlim[0] : 'dataMin';
+  const xAxisMax = xlim?.[1] !== null && xlim?.[1] !== undefined ? xlim[1] : 'dataMax';
+  
+  // Determine y-axis min/max
+  const yAxisMin = ylim?.[0] !== null && ylim?.[0] !== undefined ? ylim[0] : undefined;
+  const yAxisMax = ylim?.[1] !== null && ylim?.[1] !== undefined ? ylim[1] : undefined;
+
+  // Convert cursors to ECharts markLine format
+  const markLines: any[] = [];
+  
+  if (cursors && cursors.length > 0) {
+    cursors.forEach((cursor) => {
+      if (cursor.type === 'vertical') {
+        markLines.push({
+          name: cursor.name,
+          xAxis: cursor.position,
+          lineStyle: {
+            color: cursor.color || 'red',
+            width: cursor.line_width || 2,
+            type: convertLineStyleToECharts(cursor.line_style || 'solid'),
+          },
+          label: {
+            show: false,
+          },
+        });
+      } else if (cursor.type === 'horizontal') {
+        markLines.push({
+          name: cursor.name,
+          yAxis: cursor.position,
+          lineStyle: {
+            color: cursor.color || 'red',
+            width: cursor.line_width || 2,
+            type: convertLineStyleToECharts(cursor.line_style || 'solid'),
+          },
+          label: {
+            show: false,
+          },
+        });
+      }
+    });
+  }
+
+  // Add markLine to first series if we have cursors
+  if (markLines.length > 0 && series.length > 0) {
+    series[0].markLine = {
+      symbol: 'none',
+      data: markLines,
+      animation: false,
+    };
+  }
 
   return {
     title: {
@@ -58,8 +150,8 @@ export function convertTracesToEChartsOption(
       nameLocation: 'middle',
       nameGap: 30,
       scale: true,
-      min: 'dataMin',
-      max: 'dataMax',
+      min: xAxisMin,
+      max: xAxisMax,
     },
     yAxis: {
       type: 'value',
@@ -67,11 +159,11 @@ export function convertTracesToEChartsOption(
       nameLocation: 'middle',
       nameGap: 50,
       scale: true,
+      min: yAxisMin,
+      max: yAxisMax,
     },
     series,
     animation: false,
-    // Disable mousewheel zoom to prevent passive event listener warning
-    // Users can still zoom via dataZoom component if needed
     toolbox: {
       show: false,
     },
@@ -91,18 +183,23 @@ export function detectAppendUpdate(
       return false;
     }
     
-    const prevLen = prevTraces[i].x.length;
-    const newLen = newTraces[i].x.length;
+    // Histograms don't support append
+    if (newTraces[i].type === 'histogram') {
+      return false;
+    }
+    
+    const prevLen = (prevTraces[i].x || []).length;
+    const newLen = (newTraces[i].x || []).length;
     
     // Must have more data than before
     if (newLen <= prevLen) {
       return false;
     }
     
-    // Check if old data is prefix of new data (simple append)
+    // Check if old data is a prefix of new data (simple append)
     for (let j = 0; j < prevLen; j++) {
-      if (prevTraces[i].x[j] !== newTraces[i].x[j] || 
-          prevTraces[i].y[j] !== newTraces[i].y[j]) {
+      if (prevTraces[i].x?.[j] !== newTraces[i].x?.[j] || 
+          prevTraces[i].y?.[j] !== newTraces[i].y?.[j]) {
         return false;
       }
     }
@@ -118,9 +215,9 @@ export function getAppendData(
   const appendData: Array<{ seriesIndex: number; data: [number, number][] }> = [];
 
   for (let i = 0; i < newTraces.length; i++) {
-    const prevLen = prevTraces[i].x.length;
-    const newX = newTraces[i].x.slice(prevLen);
-    const newY = newTraces[i].y.slice(prevLen);
+    const prevLen = (prevTraces[i].x || []).length;
+    const newX = (newTraces[i].x || []).slice(prevLen);
+    const newY = (newTraces[i].y || []).slice(prevLen);
 
     if (newX.length > 0) {
       appendData.push({
