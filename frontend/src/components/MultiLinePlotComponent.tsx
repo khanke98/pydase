@@ -1,22 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
-import Plotly from 'plotly.js';
+import * as echarts from 'echarts';
+import type { ECharts } from 'echarts';
 import { Card, Collapse } from 'react-bootstrap';
 import { ChevronDown, ChevronRight } from 'react-bootstrap-icons';
 import { DocStringComponent } from './DocStringComponent';
 import useRenderCount from '../hooks/useRenderCount';
-
-// Define the shape of a single line/trace
-interface TraceData {
-  x: number[];
-  y: number[];
-  name: string;
-  mode?: string; // e.g., 'lines', 'markers', 'lines+markers'
-  type?: string; // e.g., 'scatter', 'bar'
-  marker?: { color?: string };
-}
+import {
+  convertTracesToEChartsOption,
+  type TraceData,
+} from '../utils/echartsUtils';
 
 interface MultiLinePlotProps {
-  traces: TraceData[]; 
+  traces: TraceData[];
   title?: string;
   xaxis_title?: string;
   yaxis_title?: string;
@@ -26,187 +21,152 @@ interface MultiLinePlotProps {
 }
 
 export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
-  const { 
-    traces, 
-    title, 
-    xaxis_title, 
-    yaxis_title, 
+  const {
+    traces,
+    title,
+    xaxis_title,
+    yaxis_title,
     displayName = 'Multi-Line Plot',
     docString = null,
-    id = 'multilineplot'
+    id = 'multilineplot',
   } = props;
-  
+
   const renderCount = useRenderCount();
   const [open, setOpen] = useState(true);
-  const plotDivRef = useRef<HTMLDivElement>(null);
-  const isInitialized = useRef(false);
+  const chartDivRef = useRef<HTMLDivElement>(null);
+  const chartInstanceRef = useRef<ECharts | null>(null);
+  const prevTracesRef = useRef<TraceData[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  // Helper function to check if we can use extendTraces
-  const canUseExtendTraces = (prevTraces: TraceData[], newTraces: TraceData[]): boolean => {
-    if (!prevTraces || prevTraces.length !== newTraces.length) {
-      return false;
-    }
-    
-    // Check if all traces have same names and only data length changed
-    for (let i = 0; i < prevTraces.length; i++) {
-      if (prevTraces[i].name !== newTraces[i].name) {
-        return false;
-      }
-      // Only allow extend if new data is longer (appending case)
-      if (newTraces[i].x.length < prevTraces[i].x.length) {
-        return false;
-      }
-      // Check if the old data is a prefix of the new data (simple append)
-      const prevXLen = prevTraces[i].x.length;
-      const prevYLen = prevTraces[i].y.length;
-      
-      if (prevXLen === 0 || prevYLen === 0) {
-        continue;
-      }
-      
-      // If lengths are the same, no new data to extend
-      if (newTraces[i].x.length === prevXLen) {
-        return false;
-      }
-    }
-    
-    return true;
-  };
-
-  // Helper function to extract only the new data points
-  const getExtendData = (prevTraces: TraceData[], newTraces: TraceData[]) => {
-    const newData: { x: number[][], y: number[][] } = { x: [], y: [] };
-    const traceIndices: number[] = [];
-    
-    for (let i = 0; i < newTraces.length; i++) {
-      const prevLen = prevTraces[i].x.length;
-      const newXData = newTraces[i].x.slice(prevLen);
-      const newYData = newTraces[i].y.slice(prevLen);
-      
-      if (newXData.length > 0) {
-        newData.x.push(newXData);
-        newData.y.push(newYData);
-        traceIndices.push(i);
-      }
-    }
-    
-    return { newData, traceIndices };
-  };
-
-  // Log for debugging
-  console.log('MultiLinePlot render:', { 
-    traces, 
+  console.log('MultiLinePlot render (ECharts):', {
+    traces,
     tracesLength: traces?.length,
-    tracesType: typeof traces,
-    tracesIsArray: Array.isArray(traces),
-    firstTrace: traces && traces.length > 0 ? traces[0] : 'no first trace'
+    firstTrace: traces && traces.length > 0 ? traces[0] : 'no trace',
   });
 
-  // Keep track of previous trace data to detect if we should use extendTraces
-  const prevTracesRef = useRef<TraceData[]>([]);
-
+  // Initialize or update chart
   useEffect(() => {
-    if (!plotDivRef.current || !open) return;
+    if (!chartDivRef.current || !open) return;
 
-    // Use traces if available, otherwise fall back to demo data
-    const plotData = (traces && traces.length > 0) ? traces : [
-      {
-        x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-        y: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
-        name: 'Demo Trace 1',
-        mode: 'lines+markers',
-        type: 'scatter',
-        marker: { color: 'blue' }
-      },
-      {
-        x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-        y: [5, 8, 6, 9, 7, 10, 8, 11, 9, 12],
-        name: 'Demo Trace 2',
-        mode: 'lines+markers',
-        type: 'scatter',
-        marker: { color: 'red' }
+    // Only render if we have actual trace data
+    if (!traces || traces.length === 0) {
+      // Clear chart if it exists
+      if (chartInstanceRef.current) {
+        chartInstanceRef.current.dispose();
+        chartInstanceRef.current = null;
+        prevTracesRef.current = [];
       }
-    ];
+      return;
+    }
 
-    const layout: Partial<Plotly.Layout> = {
-      title: { text: title || 'Multi-Line Real-time Plot' },
-      xaxis: { title: { text: xaxis_title || 'Time / Index' } },
-      yaxis: { title: { text: yaxis_title || 'Amplitude' } },
-      autosize: true,
-      margin: { t: 40, l: 50, r: 20, b: 40 },
-      legend: { orientation: 'h', y: -0.2 }
-    };
+    try {
+      const plotData: TraceData[] = traces;
 
-    const config: Partial<Plotly.Config> = {
-      responsive: true
-    };
-
-    if (!isInitialized.current) {
-      // First render: create the plot
-      Plotly.newPlot(plotDivRef.current, plotData as any, layout, config)
-        .then(() => {
-          isInitialized.current = true;
-          prevTracesRef.current = plotData;
-          setError(null);
-        })
-        .catch((err) => {
-          console.error('Error creating plot:', err);
-          setError(`Failed to create plot: ${err.message}`);
-        });
-    } else {
-      // Check if we can use extendTraces for better performance
-      const canUseExtend = canUseExtendTraces(prevTracesRef.current, plotData);
-      
-      if (canUseExtend) {
-        // Use extendTraces for appending new data points (much faster)
-        const { newData, traceIndices } = getExtendData(prevTracesRef.current, plotData);
-        
-        if (newData.x && newData.x.length > 0) {
-          Plotly.extendTraces(plotDivRef.current, newData, traceIndices)
-            .then(() => {
-              prevTracesRef.current = plotData;
-            })
-            .catch((err) => {
-              console.error('Error extending traces:', err);
-              // Fallback to react if extend fails
-              if (plotDivRef.current) {
-                Plotly.react(plotDivRef.current, plotData as any, layout, config)
-                .then(() => {
-                  prevTracesRef.current = plotData;
-                })
-                .catch((err2) => {
-                  console.error('Error updating plot:', err2);
-                  setError(`Failed to update plot: ${err2.message}`);
-                });
-              }
-            });
-        }
+      // Initialize chart if not yet created
+      if (!chartInstanceRef.current) {
+        console.log('ECharts: Initializing new chart');
+        chartInstanceRef.current = echarts.init(chartDivRef.current);
+        const option = convertTracesToEChartsOption(
+          plotData,
+          title,
+          xaxis_title,
+          yaxis_title
+        );
+        chartInstanceRef.current.setOption(option);
+        prevTracesRef.current = plotData;
+        setError(null);
       } else {
-        // Use react() for full updates when data structure changes
-        Plotly.react(plotDivRef.current, plotData as any, layout, config)
-          .then(() => {
-            prevTracesRef.current = plotData;
-          })
-          .catch((err) => {
-            console.error('Error updating plot:', err);
-            setError(`Failed to update plot: ${err.message}`);
+        // TEMPORARY: Force full updates to debug
+        console.log('ECharts: Full update (forced for debugging)');
+        const option = convertTracesToEChartsOption(
+          plotData,
+          title,
+          xaxis_title,
+          yaxis_title
+        );
+        chartInstanceRef.current.setOption(option, { notMerge: true });
+        prevTracesRef.current = plotData;
+        
+        /* // Original append logic - commented out for debugging
+        const canAppend = detectAppendUpdate(prevTracesRef.current, plotData);
+        if (canAppend) {
+          // Append new data points efficiently
+          const appendData = getAppendData(prevTracesRef.current, plotData);
+          
+          console.log('ECharts: Appending data', appendData);
+          
+          appendData.forEach(({ seriesIndex, data }) => {
+            if (data.length > 0) {
+              chartInstanceRef.current?.appendData({
+                seriesIndex,
+                data,
+              });
+            }
           });
+
+          // Update title if changed
+          const currentOption = chartInstanceRef.current.getOption() as any;
+          const currentTitle = currentOption?.title?.[0]?.text;
+          if (title !== currentTitle) {
+            chartInstanceRef.current.setOption({
+              title: { text: title },
+            }, { replaceMerge: ['title'] });
+          }
+
+          prevTracesRef.current = plotData;
+        } else {
+          // Full update when structure changes
+          console.log('ECharts: Full update (not append compatible)');
+          const option = convertTracesToEChartsOption(
+            plotData,
+            title,
+            xaxis_title,
+            yaxis_title
+          );
+          chartInstanceRef.current.setOption(option, { notMerge: true });
+          prevTracesRef.current = plotData;
+        }
+        */
       }
+    } catch (err: any) {
+      console.error('ECharts error:', err);
+      setError(`Chart error: ${err.message}`);
     }
   }, [traces, title, xaxis_title, yaxis_title, open]);
+
+  // Handle resize
+  useEffect(() => {
+    if (!chartInstanceRef.current) return;
+
+    const resizeObserver = new ResizeObserver(() => {
+      chartInstanceRef.current?.resize();
+    });
+
+    if (chartDivRef.current) {
+      resizeObserver.observe(chartDivRef.current);
+    }
+
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, []);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (plotDivRef.current && isInitialized.current) {
-        Plotly.purge(plotDivRef.current);
+      if (chartInstanceRef.current) {
+        chartInstanceRef.current.dispose();
+        chartInstanceRef.current = null;
       }
     };
   }, []);
 
   return (
-    <div className="component multiLinePlotComponent" id={id} style={{ width: '100%', minWidth: '600px' }}>
+    <div
+      className="component multiLinePlotComponent"
+      id={id}
+      style={{ width: '100%', minWidth: '600px' }}
+    >
       <Card>
         <Card.Header
           onClick={() => setOpen(!open)}
@@ -219,17 +179,35 @@ export const MultiLinePlot = React.memo((props: MultiLinePlotProps) => {
         <Collapse in={open}>
           <Card.Body style={{ minHeight: '500px' }}>
             {process.env.NODE_ENV === 'development' && (
-              <p>Render count: {renderCount}</p>
+              <p>Render count: {renderCount} (ECharts)</p>
             )}
             {error && (
-              <div style={{ color: 'red', padding: '10px', backgroundColor: '#fee' }}>
+              <div
+                style={{
+                  color: 'red',
+                  padding: '10px',
+                  backgroundColor: '#fee',
+                }}
+              >
                 {error}
               </div>
             )}
-            <div 
-              ref={plotDivRef} 
-              style={{ width: '100%', height: '100%', minHeight: '450px' }}
-            />
+            {(!traces || traces.length === 0) ? (
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center', 
+                height: '450px',
+                color: '#999'
+              }}>
+                No data to display
+              </div>
+            ) : (
+              <div
+                ref={chartDivRef}
+                style={{ width: '100%', height: '450px' }}
+              />
+            )}
           </Card.Body>
         </Collapse>
       </Card>
