@@ -83,7 +83,7 @@ type DataServiceTypes =
   | "NumberSlider"
   | "DeviceConnection"
   | "Task"
-  | "MultiLinePlot";
+  | "Plot";
 
 type SerializedDataService = SerializedObjectBase & {
   name: string;

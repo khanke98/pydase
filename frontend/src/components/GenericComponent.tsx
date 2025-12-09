@@ -9,7 +9,6 @@ import { ListComponent } from "./ListComponent";
 import { DataServiceComponent, DataServiceJSON } from "./DataServiceComponent";
 import { DeviceConnectionComponent } from "./DeviceConnection";
 import { ImageComponent } from "./ImageComponent";
-import { MultiLinePlot } from "./MultiLinePlotComponent";
 import { LevelName } from "./NotificationsComponent";
 import { getIdFromFullAccessPath } from "../utils/stringUtils";
 import { WebSettingsContext } from "../WebSettings";
@@ -18,6 +17,7 @@ import { DictComponent } from "./DictComponent";
 import { parseFullAccessPath } from "../utils/stateUtils";
 import { SerializedEnum, SerializedObject } from "../types/SerializedObject";
 import { TaskComponent, TaskStatus } from "./TaskComponent";
+import { Plot } from "./PlotComponent";
 
 interface GenericComponentProps {
   attribute: SerializedObject;
@@ -233,8 +233,7 @@ export const GenericComponent = React.memo(
           format={attribute.value["format"]["value"] as string}
         />
       );
-    } else if (attribute.type === "MultiLinePlot") {
-      // Recursively deserialize the traces list of dicts
+    } else if (attribute.type === "Plot") {
       const deserializeValue = (obj: any): any => {
         if (obj && typeof obj === 'object' && 'type' in obj && 'value' in obj) {
           const value = obj.value;
@@ -260,17 +259,8 @@ export const GenericComponent = React.memo(
       const deserializedYlim = deserializeValue(attribute.value["ylim"]) as [number | null, number | null];
       const deserializedCursors = deserializeValue(attribute.value["cursors"]);
       
-      console.log('GenericComponent - MultiLinePlot detected:', {
-        serializedTraces: attribute.value["traces"],
-        deserializedTraces: deserializedTraces,
-        title: attribute.value["title"]["value"],
-        xlim: deserializedXlim,
-        ylim: deserializedYlim,
-        cursors: deserializedCursors,
-      });
-      
       return (
-        <MultiLinePlot
+        <Plot
           traces={deserializedTraces}
           title={attribute.value["title"]["value"] as string}
           xaxis_title={attribute.value["xaxis_title"]["value"] as string}
